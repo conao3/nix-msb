@@ -19,6 +19,7 @@ Calling `microsandboxTools.buildSandbox { name; contents | image; config }` retu
 | `rootfs` | Read-only rootfs derivation. Image layers are extracted and a minimal `/etc` (`passwd`, `group`, `os-release`) is stubbed in |
 | `image` | OCI image tarball (either the one you passed in, or one built internally from `contents`) |
 | `launch` | App derivation that copies `rootfs` into a writable tmpdir, runs `msb run`, and cleans up on exit |
+| `inspect` | App derivation that prints the default command and effective launcher settings as JSON without starting a VM |
 | `sandboxfile` | `Sandboxfile`-string derivation (currently a stub) |
 
 You build the image one of two ways. They are mutually exclusive:
@@ -26,14 +27,14 @@ You build the image one of two ways. They are mutually exclusive:
 - **`contents = [ ... ];`** — `buildSandbox` calls `dockerTools.buildLayeredImage` internally with your `contents` and `config`.
 - **`image = <derivation>;`** — pass an OCI image you already built (e.g. with `pkgs.dockerTools.buildImage` or `pkgs.dockerTools.buildLayeredImage`). See `examples/pre-built-image` for the full shape.
 
-Passing both, or neither, raises a `throw` at evaluation time.
+Passing both, or neither, fails at evaluation time. Invalid types for supported `config` keys also fail at evaluation time, with the option named in the error. Pre-built inputs must be trusted Docker-format image archives with `manifest.json`, such as the outputs of `dockerTools`; an OCI image-layout directory is not accepted.
 
 Recognised keys in `config`:
 
-- `cmd` — `[ "/bin/sh" "-c" "..." ]`
-- `cpus`, `memory` — resource limits (`msb run --cpus` / `--memory`)
-- `net` — `"none"` (maps to `--no-net`) / `"public"` / `"any"` (no flag passed)
-- `ports` — `[ "8080:8000" ]`
+- `cmd` — a nonempty argument list, for example `[ "/bin/sh" "-c" "..." ]`. Arguments passed to `launch` replace the entire default command. Without an explicit `cmd`, a pre-built image uses its `Entrypoint` followed by its `Cmd`; if both are absent or empty, it uses `/bin/sh`. Images built from `contents` also default to `/bin/sh`.
+- `cpus`, `memory` — a positive CPU count and a memory size string such as `"512M"` (`msb run --cpus` / `--memory`)
+- `net` — `"none"` passes `--no-net`. `"public"`, `"any"`, and an unset value leave the pinned runtime's default network policy unchanged.
+- `ports` — `[ "8080:8000" ]` or `[ "5353:53/udp" ]`; the runtime validates port mapping syntax.
 - `env` — `{ KEY = "value"; }`
 - `user`, `workdir` — `msb run --user` / `--workdir`
 
@@ -74,6 +75,14 @@ nix run .
 # → Linux msb-xxxxxxxx 6.12.68 #1 SMP ... x86_64 GNU/Linux
 ```
 
+To see what the built-in example would launch, without KVM or a temporary rootfs:
+
+```sh
+nix run .#example-inspect
+```
+
+In your own flake, expose `sandbox.inspect` as a package just like `sandbox.launch`. The JSON includes the command and the names (not the values) of configured environment variables. Do not put secrets in `config.env` or `config.cmd`: generated scripts and image settings live in the Nix store. With a pre-built image, only the default command is taken from image metadata; set `env`, `user`, and `workdir` explicitly if you need them.
+
 ## Examples
 
 Self-contained flakes under `examples/`. You can run them straight from GitHub without cloning:
@@ -97,6 +106,15 @@ See each example's `README.md` for details. Copy the `microsandboxTools.buildSan
 
 - Linux with KVM (the invoking user must be able to access `/dev/kvm`)
 - nixpkgs `nixos-unstable` (glibc 2.39 or newer)
+
+## Development
+
+```sh
+nix fmt -- --check $(git ls-files '*.nix')
+nix flake check --option cores 2 --max-jobs 1
+```
+
+The flake checks cover evaluation-time validation, archive layers and default commands, and argument passing, exit status, signal forwarding, and cleanup through the actual launcher with a test double in place of `msb`. These checks do not require KVM. `nix run .` exercises the real VM on a compatible host.
 
 ## License
 

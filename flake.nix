@@ -48,9 +48,12 @@
           example-rootfs = example.rootfs;
           example-image = example.image;
           example-launch = example.launch;
+          example-inspect = example.inspect;
           default = example.launch;
         }
       );
+
+      checks = forAllSystems (system: import ./tests { pkgs = pkgsFor system; });
 
       formatter = forAllSystems (system: (pkgsFor system).nixfmt);
     };

@@ -1,10 +1,12 @@
 {
   lib,
+  coreutils,
   dockerTools,
+  jq,
+  microsandbox,
   runCommand,
   writeShellApplication,
-  microsandbox,
-  jq,
+  writeText,
 }:
 
 {
@@ -15,41 +17,21 @@
 }:
 
 let
-  # When an image is provided (image mode), extract Cmd from the OCI config
-  # so the user can omit config.cmd unless they want to override.
-  imageCmd =
-    if image != null then
-      runCommand "${name}-image-cmd"
-        {
-          nativeBuildInputs = [ jq ];
-          inherit image;
-        }
-        ''
-          tmp=$(mktemp -d)
-          tar -xzf "$image" -C "$tmp"
-          cfg=$(jq -r '.[0].Config' "$tmp/manifest.json")
-          jq -r '.config.Cmd // empty | @json' "$tmp/$cfg" > $out
-        ''
-    else
-      null;
-
-  # config.cmd always wins when explicitly set.
-  # Otherwise, use the image's Cmd (if available), or fall back to /bin/sh.
-  cmd =
-    if config ? cmd then
-      config.cmd
-    else if imageCmd != null then
-      (
-        let
-          raw = builtins.readFile imageCmd;
-        in
-        if raw == "" then [ "/bin/sh" ] else builtins.fromJSON raw
-      )
-    else
-      [ "/bin/sh" ];
+  validated = import ./validate.nix {
+    inherit
+      lib
+      name
+      image
+      contents
+      config
+      ;
+  };
+  defaultCmd = config.cmd or [ "/bin/sh" ];
+  net = config.net or null;
+  envNames = builtins.attrNames (config.env or { });
 
   imageConfig = {
-    Cmd = cmd;
+    Cmd = defaultCmd;
   }
   // lib.optionalAttrs (config ? env) {
     Env = lib.mapAttrsToList (k: v: "${k}=${v}") config.env;
@@ -58,119 +40,178 @@ let
   // lib.optionalAttrs (config ? workdir) { WorkingDir = config.workdir; };
 
   effectiveImage =
-    if image != null && contents != null then
-      throw "microsandboxTools.buildSandbox: pass either `image` or `contents`, not both"
-    else if image != null then
+    if image != null then
       image
-    else if contents != null then
+    else
       dockerTools.buildLayeredImage {
         inherit name contents;
         tag = "latest";
         config = imageConfig;
-      }
+      };
+
+  # Read the archive's default command at build time, not at Nix evaluation.
+  commandJson =
+    if config ? cmd || image == null then
+      writeText "${name}-command.json" (builtins.toJSON defaultCmd)
     else
-      throw "microsandboxTools.buildSandbox: must pass either `image` or `contents`";
+      runCommand "${name}-command.json"
+        {
+          nativeBuildInputs = [ jq ];
+          archive = effectiveImage;
+        }
+        ''
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          tar -xf "$archive" -C "$work"
+          cfg=$(jq -er '.[0].Config | select(type == "string" and length > 0)' "$work/manifest.json")
+          jq -e '
+            def argv:
+              if . == null then []
+              elif type == "array" and all(.[]; type == "string" and index("\u0000") == null) then .
+              else error("image Entrypoint and Cmd must be arrays of strings without NUL")
+              end;
+            ((.config.Entrypoint | argv) + (.config.Cmd | argv))
+            | if length == 0 then ["/bin/sh"]
+              elif .[0] == "" then error("image executable must not be empty")
+              else .
+              end
+          ' "$work/$cfg" > "$out"
+        '';
+
+  commandArgs = runCommand "${name}-command-args" { nativeBuildInputs = [ jq ]; } ''
+    jq -j '
+      .[]
+      | if index("\u0000") != null then error("command argument contains NUL")
+        else ., "\u0000"
+        end
+    ' ${commandJson} > "$out"
+  '';
 
   rootfs =
     runCommand "${name}-rootfs"
       {
         nativeBuildInputs = [ jq ];
+        archive = effectiveImage;
       }
       ''
-        mkdir -p $out
+        set -euo pipefail
+        mkdir -p "$out"
         work=$(mktemp -d)
-        tar -xzf ${effectiveImage} -C "$work"
-        for layer in $(jq -r '.[0].Layers[]' "$work/manifest.json"); do
-          # Pre-create every directory entry so they exist with umask
-          # permissions (0755). Some image producers (notably
-          # dockerTools.buildImage) ship directories with mode 0555,
-          # which would block tar from writing files into them.
-          tar -tf "$work/$layer" | awk '/\/$/' | (cd $out && xargs -r -I{} mkdir -p -- "{}")
-          tar -xf "$work/$layer" --no-overwrite-dir -C $out
-        done
+        trap 'rm -rf -- "$work"' EXIT
+        tar -xf "$archive" -C "$work"
+        jq -e '
+          .[0].Layers
+          | if type == "array" and all(.[]; type == "string" and length > 0 and index("\u0000") == null)
+            then .
+            else error("image manifest must list layer paths")
+            end
+        ' "$work/manifest.json" > "$work/layers.json"
+        jq -j '.[] | ., "\u0000"' "$work/layers.json" > "$work/layers"
 
-        mkdir -p $out/etc
-        [ -f $out/etc/passwd ] || echo 'root:x:0:0:root:/root:/bin/sh' > $out/etc/passwd
-        [ -f $out/etc/group ]  || echo 'root:x:0:' > $out/etc/group
-        [ -f $out/etc/os-release ] || cat > $out/etc/os-release <<EOF
-        NAME="${name}"
-        ID=nix-msb
-        EOF
+        while IFS= read -r -d "" layer; do
+          # Delay applying directory modes until all members are extracted, then
+          # make directories writable so a later layer can add files to them.
+          tar --extract --file "$work/$layer" --directory "$out" \
+            --delay-directory-restore --no-overwrite-dir --no-same-owner
+          find "$out" -type d ! -perm -u+w -exec chmod u+w -- {} +
+        done < "$work/layers"
+
+        mkdir -p "$out/etc"
+        if [ ! -e "$out/etc/passwd" ] && [ ! -L "$out/etc/passwd" ]; then
+          echo 'root:x:0:0:root:/root:/bin/sh' > "$out/etc/passwd"
+        fi
+        if [ ! -e "$out/etc/group" ] && [ ! -L "$out/etc/group" ]; then
+          echo 'root:x:0:' > "$out/etc/group"
+        fi
+        if [ ! -e "$out/etc/os-release" ] && [ ! -L "$out/etc/os-release" ]; then
+          printf '%s\n' ${lib.escapeShellArg "NAME=\"${name}\""} ID=nix-msb > "$out/etc/os-release"
+        fi
       '';
 
-  netFlags =
-    let
-      net = config.net or null;
-    in
-    if net == "none" then
-      [ "--no-net" ]
-    else if net == null || net == "public" || net == "any" then
-      [ ]
-    else
-      throw "nix-msb: unsupported config.net value: ${toString net} (use \"none\" | \"public\" | \"any\")";
-
-  resourceFlags =
-    lib.optionals (config ? cpus) [
-      "--cpus"
-      (toString config.cpus)
-    ]
-    ++ lib.optionals (config ? memory) [
-      "--memory"
-      config.memory
-    ]
-    ++ lib.optionals (config ? user) [
-      "--user"
-      config.user
-    ]
-    ++ lib.optionals (config ? workdir) [
-      "--workdir"
-      config.workdir
-    ];
-
-  envFlags = lib.concatMap (kv: [
-    "--env"
-    "${kv.name}=${kv.value}"
-  ]) (lib.mapAttrsToList lib.nameValuePair (config.env or { }));
-
-  portFlags = lib.concatMap (p: [
+  flags = [
+    "--pull"
+    "never"
+  ]
+  ++ lib.optional (net == "none") "--no-net"
+  ++ lib.optionals (config ? cpus) [
+    "--cpus"
+    (toString config.cpus)
+  ]
+  ++ lib.optionals (config ? memory) [
+    "--memory"
+    config.memory
+  ]
+  ++ lib.optionals (config ? user) [
+    "--user"
+    config.user
+  ]
+  ++ lib.optionals (config ? workdir) [
+    "--workdir"
+    config.workdir
+  ]
+  ++ lib.concatMap (port: [
     "--port"
-    p
-  ]) (config.ports or [ ]);
-
-  msbArgs = lib.concatStringsSep " " (
-    map lib.escapeShellArg (netFlags ++ resourceFlags ++ envFlags ++ portFlags)
-  );
-
-  cmdArgs = lib.concatStringsSep " " (map lib.escapeShellArg cmd);
+    port
+  ]) (config.ports or [ ])
+  ++ lib.concatMap (key: [
+    "--env"
+    "${key}=${config.env.${key}}"
+  ]) envNames;
 
   launch = writeShellApplication {
     name = "${name}-launch";
-    runtimeInputs = [ microsandbox ];
+    runtimeInputs = [
+      coreutils
+      microsandbox
+    ];
     text = ''
-      tmpdir=$(mktemp -d -t msb-${name}-XXXXXX)
-      trap 'rm -rf "$tmpdir"' EXIT
-      cp -a ${rootfs}/. "$tmpdir"/
-      chmod -R u+w "$tmpdir"
-      if [ "$#" -gt 0 ]; then
-        exec msb run ${msbArgs} "$tmpdir" -- "$@"
-      else
-        exec msb run ${msbArgs} "$tmpdir" -- ${cmdArgs}
+      rootfs=${rootfs}
+      commandArgs=${commandArgs}
+      tmpTemplate=${lib.escapeShellArg "msb-${name}-XXXXXX"}
+      runFlags=(${lib.escapeShellArgs flags})
+    ''
+    + builtins.readFile ./launch.sh;
+  };
+
+  inspection = writeText "${name}-inspection.json" (
+    builtins.toJSON {
+      inherit name net envNames;
+      source = if image == null then "contents" else "image";
+      cpus = config.cpus or null;
+      memory = config.memory or null;
+      ports = config.ports or [ ];
+      user = config.user or null;
+      workdir = config.workdir or null;
+    }
+  );
+
+  inspect = writeShellApplication {
+    name = "${name}-inspect";
+    runtimeInputs = [ jq ];
+    text = ''
+      if [ "$#" -ne 0 ]; then
+        echo "usage: ${name}-inspect" >&2
+        exit 2
       fi
+      jq --slurpfile cmd ${commandJson} '. + {cmd: $cmd[0]}' ${inspection}
     '';
   };
 
   sandboxfile = runCommand "${name}-sandboxfile" { } ''
-    cat > $out <<EOF
+    cat > "$out" <<'EOF'
     # Sandboxfile for ${name}
     # Generated by nix-msb. Schema rendering is not yet implemented.
     # Use ${name}-launch instead for now.
     EOF
   '';
 in
+assert validated;
 {
   inherit
     rootfs
     launch
+    inspect
     sandboxfile
     ;
   image = effectiveImage;

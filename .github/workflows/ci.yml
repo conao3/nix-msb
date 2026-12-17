@@ -1,0 +1,28 @@
+name: CI
+
+'on':
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32.1.0
+      - name: Check Nix formatting
+        shell: bash
+        run: git ls-files -z -- '*.nix' | xargs -0r nix fmt -- --check
+      - name: Run flake checks
+        run: nix flake check --option cores 2 --max-jobs 1

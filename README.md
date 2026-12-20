@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/banner.png" alt="nix-msb: Nix tooling for running OCI images inside microsandbox microVMs" width="880"></p>
+<p align="center"><img src="docs/assets/banner.png" alt="msb: Nix tooling for running OCI images inside microsandbox microVMs" width="880"></p>
 
 <p align="center"><strong>Nix tooling for running OCI images inside microsandbox microVMs</strong></p>
 
@@ -6,7 +6,7 @@
 
 <p align="center"><a href="#what-it-provides">What it provides</a> | <a href="#usage">Usage</a> | <a href="#examples">Examples</a> | <a href="#requirements">Requirements</a> | <a href="#license">License</a></p>
 
-<h1>nix-msb</h1>
+<h1>msb</h1>
 
 A thin Nix library and launch wrapper for running closures inside [microsandbox](https://microsandbox.dev/) microVMs. It folds the boilerplate of building an OCI image with `pkgs.dockerTools.buildLayeredImage`, extracting it to a writable rootfs, and starting `msb run` into a single function call.
 

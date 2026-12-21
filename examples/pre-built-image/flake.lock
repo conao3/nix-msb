@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797840374,
-        "narHash": "sha256-9gnJgwCuVUjEHuoEujAKRRQ/HZS5rjTU9qfcPAH7rQ0=",
+        "lastModified": 1797893501,
+        "narHash": "sha256-Aq2dSlJ/fLxJAbxGyanv5cOFI+uSWBA7/Rle9zNMR5w=",
         "owner": "conao3",
         "repo": "nix-msb",
-        "rev": "079389af7626f1c86274a848d7767caca212656c",
+        "rev": "f961314cd3b5af518e2b7b2bf3c8994afc244cf5",
         "type": "github"
       },
       "original": {

@@ -10,12 +10,12 @@
 let
   sources = {
     "x86_64-linux" = {
-      url = "https://github.com/superradcompany/microsandbox/releases/download/v0.4.6/microsandbox-linux-x86_64.tar.gz";
-      hash = "sha256-gCb8yykJBNJ8Y0v19hhdOPu+UVyUEoHkZ2fQ93Jvbac=";
+      url = "https://github.com/superradcompany/microsandbox/releases/download/v0.8.7/microsandbox-linux-x86_64.tar.gz";
+      hash = "sha256-entpFPWLwIBlhbEozpmyYIiyVypCvodTHvRCQoG0JXI=";
     };
     "aarch64-linux" = {
-      url = "https://github.com/superradcompany/microsandbox/releases/download/v0.4.6/microsandbox-linux-aarch64.tar.gz";
-      hash = "sha256-5LFHqCfSlbGJVPMJQkjaNLSdf+8neguahElpUkHNRtM=";
+      url = "https://github.com/superradcompany/microsandbox/releases/download/v0.8.7/microsandbox-linux-aarch64.tar.gz";
+      hash = "sha256-Mt8HP2BkW6S+KLEL6sMLR7bqLRUR1CBk78mknN9+rW0=";
     };
   };
 
@@ -23,12 +23,12 @@ let
     sources.${stdenv.hostPlatform.system}
       or (throw "microsandbox: unsupported platform ${stdenv.hostPlatform.system}");
 
-  libkrunfwVersion = "5.2.1";
+  libkrunfwVersion = "5.6.1";
   libkrunfwAbi = "5";
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "microsandbox";
-  version = "0.4.6";
+  version = "0.8.7";
 
   src = fetchurl {
     inherit (source) url hash;

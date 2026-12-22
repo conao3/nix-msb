@@ -26,3 +26,17 @@ jobs:
         run: git ls-files -z -- '*.nix' | xargs -0r nix fmt -- --check
       - name: Run flake checks
         run: nix flake check --option cores 2 --max-jobs 1
+      - name: Evaluate aarch64-linux derivations
+        run: |
+          nix eval --raw .#packages.aarch64-linux.microsandbox.drvPath
+          nix eval --raw .#packages.aarch64-linux.default.drvPath
+          nix eval --raw .#checks.aarch64-linux.sandbox-validation.drvPath
+      - name: Build example flakes
+        shell: bash
+        run: |
+          for example in examples/hello examples/python-http examples/pre-built-image; do
+            nix build --no-link --no-write-lock-file --option cores 2 --max-jobs 1 \
+              --override-input nix-msb "path:$PWD" "./${example}#default"
+          done
+          nix build --no-link --no-write-lock-file --option cores 2 --max-jobs 1 \
+            --override-input nix-msb "path:$PWD" "./examples/pre-built-image#flat"

@@ -53,7 +53,107 @@
         }
       );
 
-      checks = forAllSystems (system: import ./tests { pkgs = pkgsFor system; });
+      checks = forAllSystems (
+        system:
+        let
+          pkgs = pkgsFor system;
+        in
+        import ./tests { inherit pkgs; }
+        // {
+          microsandbox = pkgs.microsandbox;
+          example-rootfs = self.packages.${system}.example-rootfs;
+          example-inspect = self.packages.${system}.example-inspect;
+
+          shellcheck =
+            pkgs.runCommand "nix-msb-shellcheck"
+              {
+                nativeBuildInputs = [ pkgs.shellcheck ];
+              }
+              ''
+                set -euo pipefail
+                shellcheck ${self}/pkgs/update.sh
+                {
+                  printf '%s\n' \
+                    '#!/usr/bin/env bash' \
+                    'set -euo pipefail' \
+                    'rootfs=/nix/store/rootfs' \
+                    'commandArgs=/nix/store/command-args' \
+                    'tmpTemplate=msb-test-XXXXXX' \
+                    'runFlags=(--pull never)'
+                  cat ${self}/lib/launch.sh
+                } > launch-wrapped.sh
+                shellcheck launch-wrapped.sh
+                touch "$out"
+              '';
+
+          no-forbidden-chars =
+            pkgs.runCommand "nix-msb-no-forbidden-chars"
+              {
+                nativeBuildInputs = [ pkgs.python3 ];
+                src = self;
+              }
+              ''
+                python3 - <<'PY'
+                import os
+                import sys
+                from pathlib import Path
+
+                FORBIDDEN = {
+                    "\u00b7": "U+00B7 (middle dot)",
+                    "\u30fb": "U+30FB (katakana middle dot)",
+                    "\u2014": "U+2014 (em dash)",
+                }
+                BINARY_SUFFIXES = {
+                    ".png",
+                    ".jpg",
+                    ".jpeg",
+                    ".gif",
+                    ".ico",
+                    ".webp",
+                    ".tar",
+                    ".gz",
+                    ".zst",
+                }
+
+                root = Path(os.environ["src"])
+                violations = []
+                for path in sorted(root.rglob("*")):
+                    if not path.is_file() or path.suffix.lower() in BINARY_SUFFIXES:
+                        continue
+                    rel = path.relative_to(root)
+                    text = path.read_text(encoding="utf-8")
+                    for lineno, line in enumerate(text.splitlines(), 1):
+                        for ch, label in FORBIDDEN.items():
+                            if ch in line:
+                                violations.append(f"{rel}:{lineno}: forbidden character {label}")
+
+                if violations:
+                    print("\n".join(violations), file=sys.stderr)
+                    sys.exit(1)
+                PY
+                touch "$out"
+              '';
+        }
+      );
+
+      devShells = forAllSystems (
+        system:
+        let
+          pkgs = pkgsFor system;
+        in
+        {
+          default = pkgs.mkShell {
+            packages = [
+              pkgs.curl
+              pkgs.gh
+              pkgs.jq
+              pkgs.nixfmt
+              pkgs.python3
+              pkgs.shellcheck
+            ];
+          };
+        }
+      );
 
       formatter = forAllSystems (system: (pkgsFor system).nixfmt);
     };

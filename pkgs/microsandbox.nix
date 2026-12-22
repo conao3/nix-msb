@@ -8,13 +8,15 @@
 }:
 
 let
+  version = "0.8.7";
+
   sources = {
     "x86_64-linux" = {
-      url = "https://github.com/superradcompany/microsandbox/releases/download/v0.8.7/microsandbox-linux-x86_64.tar.gz";
+      url = "https://github.com/superradcompany/microsandbox/releases/download/v${version}/microsandbox-linux-x86_64.tar.gz";
       hash = "sha256-entpFPWLwIBlhbEozpmyYIiyVypCvodTHvRCQoG0JXI=";
     };
     "aarch64-linux" = {
-      url = "https://github.com/superradcompany/microsandbox/releases/download/v0.8.7/microsandbox-linux-aarch64.tar.gz";
+      url = "https://github.com/superradcompany/microsandbox/releases/download/v${version}/microsandbox-linux-aarch64.tar.gz";
       hash = "sha256-Mt8HP2BkW6S+KLEL6sMLR7bqLRUR1CBk78mknN9+rW0=";
     };
   };
@@ -28,7 +30,7 @@ let
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "microsandbox";
-  version = "0.8.7";
+  inherit version;
 
   src = fetchurl {
     inherit (source) url hash;
@@ -54,7 +56,7 @@ stdenv.mkDerivation (finalAttrs: {
     install -Dm755 msb -t $out/bin
     ln -s msb $out/bin/microsandbox
 
-    install -Dm644 libkrunfw.so.${libkrunfwVersion} -t $out/lib
+    install -Dm755 libkrunfw.so.${libkrunfwVersion} -t $out/lib
     ln -s libkrunfw.so.${libkrunfwVersion} $out/lib/libkrunfw.so.${libkrunfwAbi}
     ln -s libkrunfw.so.${libkrunfwAbi} $out/lib/libkrunfw.so
 

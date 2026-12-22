@@ -41,6 +41,7 @@ extract_sha256() {
   matches=$(awk -v target="$filename" '
     NF >= 2 {
       name = $2
+      sub(/\r$/, "", name)
       sub(/^\*/, "", name)
       if (name == target) {
         print $1

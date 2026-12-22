@@ -10,7 +10,7 @@ cleanup() {
   trap '' HUP INT QUIT TERM
   if [ -n "$tmpdir" ]; then
     chmod -R u+rwx -- "$tmpdir" 2>/dev/null || true
-    rm -rf -- "$tmpdir"
+    rm -rf -- "$tmpdir" 2>/dev/null || true
     if [ -e "$tmpdir" ] || [ -L "$tmpdir" ]; then
       printf 'warning: failed to remove temporary sandbox directory: %s\n' "$tmpdir" >&2
     fi
@@ -35,7 +35,7 @@ if [ ! -L "$rootdir/tmp" ]; then
   mkdir -p -- "$rootdir/tmp"
   chmod 1777 -- "$rootdir/tmp"
 fi
-if [ ! -L "$rootdir/var/tmp" ] && [ -d "$rootdir/var/tmp" ]; then
+if [ ! -L "$rootdir/var" ] && [ -d "$rootdir/var" ] && [ ! -L "$rootdir/var/tmp" ] && [ -d "$rootdir/var/tmp" ]; then
   chmod 1777 -- "$rootdir/var/tmp"
 fi
 
@@ -79,7 +79,7 @@ while true; do
     trap '' HUP INT QUIT TERM
     final_status=0
     wait "$child" || final_status=$?
-    if [ "$final_status" -eq 127 ] && [ "$last_status" -ne 0 ]; then
+    if [ "$final_status" -eq 127 ]; then
       final_status=$last_status
     fi
     exit "$final_status"

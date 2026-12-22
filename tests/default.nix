@@ -51,6 +51,12 @@ let
         sleep 0.06
         exit 37
         ;;
+      /signal-race-zero)
+        trap "" TERM
+        touch "$NIX_MSB_TEST/ready"
+        sleep 0.06
+        exit 0
+        ;;
       /chmod-unwritable)
         mkdir -p "$rootfs/locked_dir" "$rootfs/zero_dir"
         echo locked > "$rootfs/locked_dir/file.txt"
@@ -113,6 +119,7 @@ let
     chmod -R u+rwx l1
     mkdir -p l2/app l2/opaque
     touch l2/app/.wh.remove-me.txt
+    touch l2/app/.wh.
     echo v2 > l2/app/ro-overwrite.txt
     chmod 0444 l2/app/ro-overwrite.txt
     touch l2/opaque/.wh..wh..opq
@@ -510,6 +517,7 @@ in
         w_root=${whiteoutSandbox.rootfs}
         test ! -e "$w_root/app/remove-me.txt"
         test ! -e "$w_root/app/.wh.remove-me.txt"
+        test ! -e "$w_root/app/.wh."
         test "$(cat "$w_root/app/keep-me.txt")" = "keep"
         test "$(cat "$w_root/app/ro-overwrite.txt")" = "v2"
         test ! -e "$w_root/opaque/old-a.txt"
@@ -679,6 +687,20 @@ in
     status=0
     wait "$launcher" || status=$?
     test "$status" -eq 37 || test "$status" -eq 143
+    check_cleanup
+
+    # Repeated signal burst as child exits with 0 must return 0 (or 143), never 127
+    rm -f ready
+    "$launch" /signal-race-zero &
+    launcher=$!
+    wait_ready "$launcher"
+    for ((i = 0; i < 30; i++)); do
+      kill -TERM "$launcher" 2>/dev/null || break
+      sleep 0.005
+    done
+    status=0
+    wait "$launcher" || status=$?
+    test "$status" -eq 0 || test "$status" -eq 143
     check_cleanup
 
     # inspect JSON schema, normalized integer cpus, and exit code 2 on invalid arguments

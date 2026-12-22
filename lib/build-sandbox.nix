@@ -160,8 +160,9 @@ let
             jq -e ${lib.escapeShellArg validateManifestJq} "$manifest_path" > "$scratch/entry.json"
             IFS= read -r -d "" cfg < <(jq -j '.Config, "\u0000"' "$scratch/entry.json")
             check_rel_path "Config" "$cfg"
-            tar -xf "$archive" -C "$work" --no-same-owner --no-overwrite-dir -- "$cfg" 2>/dev/null \
-              || tar -xf "$archive" -C "$work" --no-same-owner --no-overwrite-dir -- "./''${cfg#./}" 2>/dev/null \
+            tar -xf "$archive" -C "$work" --no-same-owner --no-overwrite-dir --no-wildcards -- "$cfg" 2>/dev/null \
+              || tar -xf "$archive" -C "$work" --no-same-owner --no-overwrite-dir --no-wildcards -- "''${cfg#./}" 2>/dev/null \
+              || tar -xf "$archive" -C "$work" --no-same-owner --no-overwrite-dir --no-wildcards -- "./''${cfg#./}" 2>/dev/null \
               || true
             chmod -R u+rwX -- "$work"
             cfg_path=$(resolve_archive_member "Config" "$cfg")
@@ -245,8 +246,8 @@ let
             tar --extract --file "$layer_path" --directory "$stage" \
               --delay-directory-restore --no-overwrite-dir --no-same-owner \
               --exclude='dev/*' --exclude='./dev/*'
-            chmod -R u+w -- "$stage"
-            find "$stage" -type d ! -perm -u+rx -exec chmod u+rwx -- {} +
+            find "$stage" -type d ! -perm -u+rwx -exec chmod u+rwx -- {} \;
+            chmod -R u+rwX -- "$stage"
 
             while IFS= read -r -d "" opq; do
               rel=''${opq#"$stage/"}
@@ -269,14 +270,19 @@ let
               rel_dir=$(dirname -- "$rel")
               base=$(basename -- "$rel")
               target_name=''${base#.wh.}
-              if [ "$rel_dir" = "." ]; then
-                parent_dir=$out
-              else
-                parent_dir="$out/$rel_dir"
-              fi
-              if parent_real=$(resolve_inside_out "$parent_dir") && [ -d "$parent_real" ]; then
-                rm -rf -- "$parent_real/$target_name"
-              fi
+              case "$target_name" in
+                ""|.|..) ;;
+                *)
+                  if [ "$rel_dir" = "." ]; then
+                    parent_dir=$out
+                  else
+                    parent_dir="$out/$rel_dir"
+                  fi
+                  if parent_real=$(resolve_inside_out "$parent_dir") && [ -d "$parent_real" ]; then
+                    rm -rf -- "$parent_real/$target_name"
+                  fi
+                  ;;
+              esac
               rm -rf -- "$wh"
             done < <(find "$stage" -depth -name '.wh.*' -print0)
 
@@ -297,8 +303,8 @@ let
             tar --create --file - --directory "$stage" . \
               | tar --extract --file - --directory "$out" \
                   --delay-directory-restore --no-overwrite-dir --no-same-owner
+            find "$out" -type d ! -perm -u+rwx -exec chmod u+rwx -- {} \;
             chmod -R u+w -- "$out"
-            find "$out" -type d ! -perm -u+rx -exec chmod u+rwx -- {} +
           done < "$scratch/layers"
 
           etc_dir=""

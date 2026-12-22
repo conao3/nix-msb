@@ -8,7 +8,7 @@ Smallest possible example. Combines busybox with a shell script via `microsandbo
 nix run 'github:conao3/nix-msb?dir=examples/hello'
 ```
 
-Expected output:
+Expected output (guest kernel version varies with the bundled `libkrunfw` release):
 
 ```
 [hello] Hello from a Nix-built microsandbox
@@ -16,16 +16,16 @@ Expected output:
 [hello] whoami: root
 ```
 
-The `6.12.68` kernel reported by `uname` is the one bundled with libkrun. It is different from the host kernel, which means the microVM boundary is in effect.
+The kernel version reported by `uname` (such as `6.12.68`) comes from `libkrunfw`. It differs from the host kernel, confirming that the microVM boundary is in effect.
 
-## Inspect the artifacts
+## Inspect the outputs
 
 ```sh
 # OCI image tarball
-nix build 'github:conao3/nix-msb?dir=examples/hello'#image
+nix build 'github:conao3/nix-msb?dir=examples/hello#image'
 
 # Extracted rootfs directory
-nix build 'github:conao3/nix-msb?dir=examples/hello'#rootfs
+nix build 'github:conao3/nix-msb?dir=examples/hello#rootfs'
 ls ./result/bin/
 ```
 

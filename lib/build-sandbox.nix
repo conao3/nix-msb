@@ -28,6 +28,13 @@ let
   };
   defaultCmd = config.cmd or [ "/bin/sh" ];
   net = config.net or null;
+  cpus =
+    if !(config ? cpus) then
+      null
+    else if builtins.isInt config.cpus then
+      config.cpus
+    else
+      lib.toIntBase10 config.cpus;
   envNames = builtins.attrNames (config.env or { });
 
   imageConfig = {
@@ -41,10 +48,16 @@ let
 
   effectiveImage =
     if image != null then
-      image
+      if lib.isDerivation image then
+        image
+      else
+        runCommand "${name}-image.tar" { archive = image; } ''
+          cp -- "$archive" "$out"
+        ''
     else
       dockerTools.buildLayeredImage {
-        inherit name contents;
+        name = lib.toLower name;
+        inherit contents;
         tag = "latest";
         config = imageConfig;
       };
@@ -134,9 +147,9 @@ let
     "never"
   ]
   ++ lib.optional (net == "none") "--no-net"
-  ++ lib.optionals (config ? cpus) [
+  ++ lib.optionals (cpus != null) [
     "--cpus"
-    (toString config.cpus)
+    (toString cpus)
   ]
   ++ lib.optionals (config ? memory) [
     "--memory"
@@ -176,9 +189,13 @@ let
 
   inspection = writeText "${name}-inspection.json" (
     builtins.toJSON {
-      inherit name net envNames;
+      inherit
+        name
+        net
+        cpus
+        envNames
+        ;
       source = if image == null then "contents" else "image";
-      cpus = config.cpus or null;
       memory = config.memory or null;
       ports = config.ports or [ ];
       user = config.user or null;

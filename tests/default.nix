@@ -63,6 +63,12 @@ let
         chmod 0555 "$rootfs/locked_dir"
         chmod 0000 "$rootfs/zero_dir"
         ;;
+      /count-int)
+        trap 'echo INT >> "$NIX_MSB_TEST/ints"' INT
+        trap 'exit 25' TERM
+        touch "$NIX_MSB_TEST/ready"
+        while true; do sleep 0.05 || true; done
+        ;;
       /input) cat ;;
       /fail) exit 41 ;;
     esac
@@ -201,6 +207,33 @@ let
     };
   };
 
+  nullSandbox = buildSandbox {
+    name = "null-options";
+    inherit image;
+    config = allNull;
+  };
+
+  anyNetSandbox = buildSandbox {
+    name = "any-net";
+    inherit image;
+    config = {
+      net = "any";
+      env.SAMPLE = "1";
+      extraFlags = [
+        "--net-rule"
+        "deny@198.51.100.5"
+        "--label"
+        "note=it's spaced"
+      ];
+    };
+  };
+
+  publicNetSandbox = buildSandbox {
+    name = "public-net";
+    inherit image;
+    config.net = "public";
+  };
+
   flatSandbox = buildSandbox {
     name = "flat-box";
     image = flatDockerImage;
@@ -230,6 +263,18 @@ let
     name = "custom-passwd-box";
     image = customPasswdImage;
   };
+
+  allNull = lib.genAttrs [
+    "cmd"
+    "cpus"
+    "env"
+    "extraFlags"
+    "memory"
+    "net"
+    "ports"
+    "user"
+    "workdir"
+  ] (_: null);
 
   longName128 = lib.concatStrings (lib.replicate 128 "a");
   longName129 = "${longName128}a";
@@ -319,6 +364,34 @@ in
     assert expectInvalid "config must be an attribute set" {
       inherit image;
       config = pkgs.busybox;
+    };
+    assert expectInvalid "unknown config option(s): network (supported: cmd, " {
+      inherit image;
+      config.network = "none";
+    };
+    assert expectInvalid "unknown config option(s): memroy, network (" {
+      inherit image;
+      config = {
+        memroy = "1G";
+        network = null;
+        net = "none";
+      };
+    };
+    assert expectInvalid "config.extraFlags" {
+      inherit image;
+      config.extraFlags = "--quiet";
+    };
+    assert expectInvalid "config.extraFlags" {
+      inherit image;
+      config.extraFlags = [ "" ];
+    };
+    assert expectInvalid "config.extraFlags" {
+      inherit image;
+      config.extraFlags = [ 1 ];
+    };
+    assert expectInvalid "config.extraFlags" {
+      inherit image;
+      config.extraFlags = [ "--" ];
     };
     assert expectInvalid "config.cmd" {
       inherit image;
@@ -427,6 +500,21 @@ in
       name = longName128;
       inherit image;
     };
+    assert expectValid {
+      inherit image;
+      config = allNull;
+    };
+    assert expectValid {
+      contents = [ pkgs.busybox ];
+      config = allNull;
+    };
+    assert
+      builtins.attrNames sandbox == [
+        "image"
+        "inspect"
+        "launch"
+        "rootfs"
+      ];
     assert expectValid {
       image = ./default.nix;
     };
@@ -593,142 +681,226 @@ in
         touch "$out"
       '';
 
-  sandbox-launch = pkgs.runCommand "nix-msb-launch-tests" { nativeBuildInputs = [ pkgs.jq ]; } ''
-    set -euo pipefail
-    export NIX_MSB_TEST="$PWD"
-    export TMPDIR="$PWD/temp"
-    mkdir -p "$TMPDIR"
-    launch=${lib.getExe sandbox.launch}
-    inspect=${lib.getExe sandbox.inspect}
+  sandbox-launch =
+    pkgs.runCommand "nix-msb-launch-tests"
+      {
+        nativeBuildInputs = [
+          pkgs.jq
+          pkgs.python3
+        ];
+      }
+      ''
+        set -euo pipefail
+        export NIX_MSB_TEST="$PWD"
+        export TMPDIR="$PWD/temp"
+        mkdir -p "$TMPDIR"
+        launch=${lib.getExe sandbox.launch}
+        inspect=${lib.getExe sandbox.inspect}
 
-    check_cleanup() {
-      test ! -e "$(cat rootfs)"
-      test -z "$(ls -A "$TMPDIR")"
-    }
+        check_cleanup() {
+          test ! -e "$(cat rootfs)"
+          test -z "$(ls -A "$TMPDIR")"
+        }
 
-    wait_ready() {
-      local pid=$1
-      for ((i = 0; i < 1500; i++)); do
-        test ! -f ready || break
-        sleep 0.02
-      done
-      if [ ! -f ready ]; then
-        kill -TERM "$pid" 2>/dev/null || true
-        exit 1
-      fi
-    }
+        wait_ready() {
+          local pid=$1
+          for ((i = 0; i < 1500; i++)); do
+            test ! -f ready || break
+            sleep 0.02
+          done
+          if [ ! -f ready ]; then
+            kill -TERM "$pid" 2>/dev/null || true
+            exit 1
+          fi
+        }
 
-    # Default command + normalized cpus ("02" -> 2) + user + workdir
-    "$launch"
-    check_cleanup
-    printf '%s\0' run --pull never --no-net --cpus 2 --memory 512M --user nobody --workdir /work \
-      --port 8080:8000 --env "SAMPLE=a b's" "$(cat rootfs)" -- \
-      /demo 'a b' "" $'line\nbreak' "it's literal" > expected
-    cmp expected args
+        # Default command + normalized cpus ("02" -> 2) + user + workdir
+        "$launch"
+        check_cleanup
+        printf '%s\0' run --pull never --no-net --cpus 2 --memory 512M --user nobody --workdir /work \
+          --port 8080:8000 --env "SAMPLE=a b's" "$(cat rootfs)" -- \
+          /demo 'a b' "" $'line\nbreak' "it's literal" > expected
+        cmp expected args
 
-    # Hyphen-prefixed, whitespace, quote, and newline CLI command override
-    "$launch" -c $'echo one\necho two' "arg with 'quotes' and spaces"
-    check_cleanup
-    printf '%s\0' run --pull never --no-net --cpus 2 --memory 512M --user nobody --workdir /work \
-      --port 8080:8000 --env "SAMPLE=a b's" "$(cat rootfs)" -- \
-      -c $'echo one\necho two' "arg with 'quotes' and spaces" > expected_override
-    cmp expected_override args
+        # Hyphen-prefixed, whitespace, quote, and newline CLI command override
+        "$launch" -c $'echo one\necho two' "arg with 'quotes' and spaces"
+        check_cleanup
+        printf '%s\0' run --pull never --no-net --cpus 2 --memory 512M --user nobody --workdir /work \
+          --port 8080:8000 --env "SAMPLE=a b's" "$(cat rootfs)" -- \
+          -c $'echo one\necho two' "arg with 'quotes' and spaces" > expected_override
+        cmp expected_override args
 
-    # Relative TMPDIR canonicalized to an absolute rootfs path
-    mkdir -p rel-tmp
-    TMPDIR=rel-tmp "$launch"
-    case "$(cat rootfs)" in
-      "$PWD/rel-tmp"/*) ;;
-      *)
-        echo "expected canonical path under $PWD/rel-tmp, got $(cat rootfs)" >&2
-        exit 1
-        ;;
-    esac
-    test ! -e "$(cat rootfs)"
-    test -z "$(ls -A rel-tmp)"
+        # --help and an empty executable finish before creating a temporary rootfs
+        rm -f args
+        TMPDIR=/nonexistent "$launch" --help > help.txt
+        grep -F 'usage: fixture-launch [--help] [--] [COMMAND [ARG...]]' help.txt
+        for separator in "" --; do
+          status=0
+          TMPDIR=/nonexistent "$launch" ''${separator:+"$separator"} "" ignored 2> empty.txt || status=$?
+          test "$status" -eq 2
+          grep -Fx 'fixture-launch: the guest executable must not be empty' empty.txt
+        done
+        test ! -e args
 
-    # Cleanup of 0555 and 0000 directories created inside temporary rootfs
-    "$launch" /chmod-unwritable
-    check_cleanup
+        # Exactly one leading -- is consumed
+        guest_args() {
+          python3 -c 'import sys; a = open("args").read().split("\0")[:-1]; print(a[a.index("--") + 1:])'
+        }
+        "$launch" --
+        check_cleanup
+        cmp <(tail -z -n 5 expected) <(tail -z -n 5 args)
+        "$launch" -- --help
+        check_cleanup
+        test "$(guest_args)" = "['--help']"
+        "$launch" -- -- /demo --
+        check_cleanup
+        test "$(guest_args)" = "['--', '/demo', '--']"
 
-    # Stdin passthrough and non-zero exit propagation
-    printf '%s\n' 'stdin is preserved' | "$launch" /input > actual
-    grep -Fx 'stdin is preserved' actual
-    check_cleanup
+        # Network profiles, extraFlags, and null options
+        ${lib.getExe publicNetSandbox.launch} /demo
+        check_cleanup
+        printf '%s\0' run --pull never --net public "$(cat rootfs)" -- /demo > expected_public
+        cmp expected_public args
+        ${lib.getExe anyNetSandbox.launch} /demo
+        check_cleanup
+        printf '%s\0' run --pull never --net all --env SAMPLE=1 --net-rule deny@198.51.100.5 \
+          --label "note=it's spaced" "$(cat rootfs)" -- /demo > expected_any
+        cmp expected_any args
+        ${lib.getExe anyNetSandbox.inspect} | jq -e '
+          .net == "any" and .extraFlags == ["--net-rule", "deny@198.51.100.5", "--label", "note=it\u0027s spaced"]
+        '
+        ${lib.getExe nullSandbox.launch}
+        check_cleanup
+        printf '%s\0' run --pull never "$(cat rootfs)" -- \
+          /demo 'a b' "" $'line\nbreak' "it's literal" > expected_null
+        cmp expected_null args
+        ${lib.getExe nullSandbox.inspect} | jq -e '
+          .net == null and .cpus == null and .memory == null and .user == null and .workdir == null
+          and .ports == [] and .envNames == [] and .extraFlags == [] and .cmd[0] == "/demo"
+        '
 
-    status=0
-    "$launch" /fail || status=$?
-    test "$status" -eq 41
-    check_cleanup
+        # Relative TMPDIR canonicalized to an absolute rootfs path
+        mkdir -p rel-tmp
+        TMPDIR=rel-tmp "$launch"
+        case "$(cat rootfs)" in
+          "$PWD/rel-tmp"/*) ;;
+          *)
+            echo "expected canonical path under $PWD/rel-tmp, got $(cat rootfs)" >&2
+            exit 1
+            ;;
+        esac
+        test ! -e "$(cat rootfs)"
+        test -z "$(ls -A rel-tmp)"
 
-    # Signal forwarding for HUP, INT, TERM, and QUIT
-    for pair in "HUP:/signal-hup:21" "INT:/signal-int:22" "TERM:/signal-term:23" "QUIT:/signal-quit:24"; do
-      IFS=: read -r sig cmd expected_code <<< "$pair"
-      rm -f ready
-      env --default-signal=INT,QUIT "$launch" "$cmd" &
-      launcher=$!
-      wait_ready "$launcher"
-      kill -s "$sig" "$launcher"
-      status=0
-      wait "$launcher" || status=$?
-      test "$status" -eq "$expected_code"
-      check_cleanup
-    done
+        # Cleanup of 0555 and 0000 directories created inside temporary rootfs
+        "$launch" /chmod-unwritable
+        check_cleanup
 
-    # Repeated signal burst as child exits must return child status (37), never 127
-    rm -f ready
-    "$launch" /signal-race &
-    launcher=$!
-    wait_ready "$launcher"
-    for ((i = 0; i < 30; i++)); do
-      kill -TERM "$launcher" 2>/dev/null || break
-      sleep 0.005
-    done
-    status=0
-    wait "$launcher" || status=$?
-    test "$status" -eq 37 || test "$status" -eq 143
-    check_cleanup
+        # Stdin passthrough and non-zero exit propagation
+        printf '%s\n' 'stdin is preserved' | "$launch" /input > actual
+        grep -Fx 'stdin is preserved' actual
+        check_cleanup
 
-    # Repeated signal burst as child exits with 0 must return 0 (or 143), never 127
-    rm -f ready
-    "$launch" /signal-race-zero &
-    launcher=$!
-    wait_ready "$launcher"
-    for ((i = 0; i < 30; i++)); do
-      kill -TERM "$launcher" 2>/dev/null || break
-      sleep 0.005
-    done
-    status=0
-    wait "$launcher" || status=$?
-    test "$status" -eq 0 || test "$status" -eq 143
-    check_cleanup
+        status=0
+        "$launch" /fail || status=$?
+        test "$status" -eq 41
+        check_cleanup
 
-    # inspect JSON schema, normalized integer cpus, and exit code 2 on invalid arguments
-    "$inspect" > inspection.json
-    jq -e '
-      .source == "image" and .net == "none" and .cpus == 2 and (.cpus | type == "number")
-      and .memory == "512M" and .user == "nobody" and .workdir == "/work"
-      and .ports == ["8080:8000"] and .envNames == ["SAMPLE"] and (has("env") | not)
-      and .cmd == ["/demo","a b","","line\nbreak","it\u0027s literal"]
-    ' inspection.json
-    ${lib.getExe fallback.inspect} | jq -e '.cmd == ["/bin/sh"]'
-    ${lib.getExe override.inspect} | jq -e '.cmd == ["/explicit",""]'
+        # Signal forwarding for HUP, INT, TERM, and QUIT
+        for pair in "HUP:/signal-hup:21" "INT:/signal-int:22" "TERM:/signal-term:23" "QUIT:/signal-quit:24"; do
+          IFS=: read -r sig cmd expected_code <<< "$pair"
+          rm -f ready
+          env --default-signal=INT,QUIT "$launch" "$cmd" &
+          launcher=$!
+          wait_ready "$launcher"
+          kill -s "$sig" "$launcher"
+          status=0
+          wait "$launcher" || status=$?
+          test "$status" -eq "$expected_code"
+          check_cleanup
+        done
 
-    inspect_status=0
-    "$inspect" unexpected-arg 2>/dev/null || inspect_status=$?
-    test "$inspect_status" -eq 2
+        # On a terminal, msb receives one INT per Ctrl-C and none from the launcher
+        rm -f ready
+        timeout 60 python3 ${./tty-interrupt.py} "$launch" /count-int
+        check_cleanup
 
-    touch "$out"
-  '';
+        # Repeated signal burst as child exits must return child status (37), never 127
+        rm -f ready
+        "$launch" /signal-race &
+        launcher=$!
+        wait_ready "$launcher"
+        for ((i = 0; i < 30; i++)); do
+          kill -TERM "$launcher" 2>/dev/null || break
+          sleep 0.005
+        done
+        status=0
+        wait "$launcher" || status=$?
+        test "$status" -eq 37 || test "$status" -eq 143
+        check_cleanup
+
+        # Repeated signal burst as child exits with 0 must return 0 (or 143), never 127
+        rm -f ready
+        "$launch" /signal-race-zero &
+        launcher=$!
+        wait_ready "$launcher"
+        for ((i = 0; i < 30; i++)); do
+          kill -TERM "$launcher" 2>/dev/null || break
+          sleep 0.005
+        done
+        status=0
+        wait "$launcher" || status=$?
+        test "$status" -eq 0 || test "$status" -eq 143
+        check_cleanup
+
+        # inspect JSON schema, normalized integer cpus, and exit code 2 on invalid arguments
+        "$inspect" > inspection.json
+        jq -e '
+          .source == "image" and .net == "none" and .cpus == 2 and (.cpus | type == "number")
+          and .memory == "512M" and .user == "nobody" and .workdir == "/work"
+          and .ports == ["8080:8000"] and .envNames == ["SAMPLE"] and (has("env") | not)
+          and .cmd == ["/demo","a b","","line\nbreak","it\u0027s literal"]
+        ' inspection.json
+        ${lib.getExe fallback.inspect} | jq -e '.cmd == ["/bin/sh"]'
+        ${lib.getExe override.inspect} | jq -e '.cmd == ["/explicit",""]'
+
+        inspect_status=0
+        "$inspect" unexpected-arg 2>/dev/null || inspect_status=$?
+        test "$inspect_status" -eq 2
+
+        touch "$out"
+      '';
 
   msb-cli-contract = pkgs.runCommand "nix-msb-cli-contract" { } ''
     set -euo pipefail
     ${lib.getExe pkgs.microsandbox} run --help > help.txt
-    for flag in --pull --no-net --cpus --memory --user --workdir --port --env; do
+    for flag in --pull --no-net --net --cpus --memory --user --workdir --port --env; do
       grep -F -- "$flag" help.txt >/dev/null || {
         echo "msb run --help is missing expected flag: $flag" >&2
         exit 1
       }
+    done
+
+    # Profile names that config.net maps to
+    tr -s '[:space:]' ' ' < help.txt > help-flat.txt
+    grep -F 'Profiles (`public`, `private`, `host`)' help-flat.txt >/dev/null
+    grep -F '`all` and `none` are terminal policies' help-flat.txt >/dev/null
+
+    # Each flag combination must pass argument parsing. The run itself fails later without KVM.
+    export HOME="$PWD/home"
+    mkdir -p "$HOME" rootfs
+    usage_error() {
+      timeout 30 ${lib.getExe pkgs.microsandbox} run --pull never "$@" "$PWD/rootfs" -- /bin/true \
+        < /dev/null > run.log 2>&1 || true
+      grep -F 'Usage:' run.log
+    }
+    usage_error --no-net --net public
+    for flags in "--no-net" "--net public" "--net all" "--no-net --net-rule allow@example.com:tcp:443"; do
+      read -ra argv <<< "$flags"
+      if usage_error "''${argv[@]}"; then
+        echo "msb run rejected: $flags" >&2
+        exit 1
+      fi
     done
     touch "$out"
   '';

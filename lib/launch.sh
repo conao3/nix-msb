@@ -1,6 +1,22 @@
+if [ "${1-}" = --help ]; then
+  cat <<EOF
+usage: ${0##*/} [--help] [--] [COMMAND [ARG...]]
+
+Run COMMAND in a microsandbox microVM, or the default command when omitted.
+One leading -- is consumed; everything after it is passed to the guest as is.
+EOF
+  exit 0
+fi
+if [ "${1-}" = -- ]; then
+  shift
+fi
 if [ "$#" -eq 0 ]; then
   mapfile -d "" -t argv < "$commandArgs"
   set -- "${argv[@]}"
+fi
+if [ -z "$1" ]; then
+  printf '%s: the guest executable must not be empty\n' "${0##*/}" >&2
+  exit 2
 fi
 
 tmpdir=""
@@ -43,11 +59,17 @@ child=""
 pending=""
 interrupted=false
 forward_signal() {
-  pending=$1
   interrupted=true
-  if [ -n "$child" ]; then
-    kill -s "$1" "$child" 2>/dev/null || true
+  if [ -z "$child" ]; then
+    pending=$1
+    return
   fi
+  # With a terminal on stdin, Ctrl-C already reaches msb through the
+  # foreground process group, so forwarding INT would deliver it twice.
+  if [ "$1" = INT ] && [ -t 0 ]; then
+    return
+  fi
+  kill -s "$1" "$child" 2>/dev/null || true
 }
 
 trap 'forward_signal HUP' HUP

@@ -19,8 +19,8 @@
         };
     in
     {
-      overlays.default = final: _prev: {
-        microsandbox = final.callPackage ./pkgs/microsandbox.nix { };
+      overlays.default = final: prev: {
+        microsandbox = prev.microsandbox or (final.callPackage ./pkgs/microsandbox.nix { });
         microsandboxTools = final.callPackage ./lib { };
       };
 
@@ -63,6 +63,16 @@
           microsandbox = pkgs.microsandbox;
           example-rootfs = self.packages.${system}.example-rootfs;
           example-inspect = self.packages.${system}.example-inspect;
+
+          overlay-precedence =
+            let
+              sentinel = pkgs.hello;
+              overlaid = self.overlays.default pkgs { microsandbox = sentinel; };
+              fallback = self.overlays.default pkgs { };
+            in
+            assert overlaid.microsandbox == sentinel;
+            assert fallback.microsandbox.pname == "microsandbox";
+            pkgs.runCommand "nix-msb-overlay-precedence" { } "touch $out";
 
           shellcheck =
             pkgs.runCommand "nix-msb-shellcheck"

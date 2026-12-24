@@ -15,9 +15,22 @@ let
     lib.isDerivation value
     || builtins.isPath value
     || (builtins.isString value && lib.isStorePath value && builtins.hasContext value);
+  supportedOptions = [
+    "cmd"
+    "cpus"
+    "env"
+    "extraFlags"
+    "memory"
+    "net"
+    "ports"
+    "user"
+    "workdir"
+  ];
+  unknownOptions = lib.subtractLists supportedOptions (builtins.attrNames config);
+  # A null option is equivalent to an omitted one.
   checkOption =
     option: valid: expected:
-    if !(builtins.hasAttr option config) || valid config.${option} then
+    if (config.${option} or null) == null || valid config.${option} then
       null
     else
       prefix "config.${option} ${expected}";
@@ -39,6 +52,8 @@ let
       prefix "contents elements must be derivations, Nix paths, or store path strings with context"
     else if !builtins.isAttrs config || lib.isDerivation config then
       prefix "config must be an attribute set"
+    else if unknownOptions != [ ] then
+      prefix "unknown config option(s): ${lib.concatStringsSep ", " unknownOptions} (supported: ${lib.concatStringsSep ", " supportedOptions})"
     else
       firstError [
         (checkOption "cmd" (
@@ -51,7 +66,6 @@ let
         (checkOption "net" (
           value:
           lib.elem value [
-            null
             "none"
             "public"
             "any"
@@ -85,6 +99,9 @@ let
             key != "" && !(lib.hasPrefix "-" key) && !(lib.hasInfix "=" key) && builtins.isString value.${key}
           ) (builtins.attrNames value)
         ) "must map nonempty names without '=' or leading '-' to strings")
+        (checkOption "extraFlags" (
+          value: builtins.isList value && lib.all (flag: nonempty flag && flag != "--") value
+        ) "must be a list of nonempty strings other than '--'")
       ];
 in
 if returnError then

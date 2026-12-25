@@ -408,7 +408,7 @@ in
         1
       ];
     };
-    assert expectInvalid "config.net" {
+    assert expectInvalid "config.net must be none, public, or any" {
       inherit image;
       config.net = "typo";
     };

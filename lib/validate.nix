@@ -70,7 +70,7 @@ let
             "public"
             "any"
           ]
-        ) "must be none, public, any, or null")
+        ) "must be none, public, or any")
         (checkOption "cpus" (
           value:
           (builtins.isInt value && value > 0)

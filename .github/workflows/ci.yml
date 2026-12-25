@@ -31,6 +31,7 @@ jobs:
           nix eval --raw .#packages.aarch64-linux.microsandbox.drvPath
           nix eval --raw .#packages.aarch64-linux.default.drvPath
           nix eval --raw .#checks.aarch64-linux.sandbox-validation.drvPath
+          nix eval --raw .#checks.aarch64-linux.overlay-precedence.drvPath
       - name: Build example flakes
         shell: bash
         run: |

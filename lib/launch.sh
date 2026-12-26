@@ -66,8 +66,10 @@ forward_signal() {
   fi
   # With a terminal on stdin, Ctrl-C already reaches msb through the
   # foreground process group, so forwarding INT would deliver it twice.
+  # Before Bash 5.3, a bare return here would pass on the status of the
+  # interrupted wait and make errexit end the launcher.
   if [ "$1" = INT ] && [ -t 0 ]; then
-    return
+    return 0
   fi
   kill -s "$1" "$child" 2>/dev/null || true
 }

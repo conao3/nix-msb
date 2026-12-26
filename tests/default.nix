@@ -889,16 +889,21 @@ in
     # Each flag combination must pass argument parsing. The run itself fails later without KVM.
     export HOME="$PWD/home"
     mkdir -p "$HOME" rootfs
-    usage_error() {
+    run_msb() {
+      status=0
       timeout 30 ${lib.getExe pkgs.microsandbox} run --pull never "$@" "$PWD/rootfs" -- /bin/true \
-        < /dev/null > run.log 2>&1 || true
-      grep -F 'Usage:' run.log
+        < /dev/null > run.log 2>&1 || status=$?
     }
-    usage_error --no-net --net public
+    run_msb --no-net --net public
+    test "$status" -eq 2
+    grep -F 'Usage:' run.log
     for flags in "--no-net" "--net public" "--net all" "--no-net --net-rule allow@example.com:tcp:443"; do
       read -ra argv <<< "$flags"
-      if usage_error "''${argv[@]}"; then
-        echo "msb run rejected: $flags" >&2
+      run_msb "''${argv[@]}"
+      # Only a runtime error proves that parsing finished. A timeout, a crash, or silence does not.
+      if [ "$status" -ne 1 ] || ! grep -q '^error: ' run.log || grep -qF 'Usage:' run.log; then
+        echo "msb run did not get past argument parsing (exit $status): $flags" >&2
+        cat run.log >&2
         exit 1
       fi
     done

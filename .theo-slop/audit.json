@@ -1,0 +1,55 @@
+{
+  "base": "68db1cc169e3d5f3877d335a4b8445b13ebfa7e4",
+  "stage": 1,
+  "disposition": "independent review pending",
+  "findings": [
+    {
+      "id": "S1",
+      "category": "bug",
+      "location": "lib/launch.sh:69-70,95",
+      "title": "Terminal INT can end the launcher early",
+      "evidence": "With Bash 5.2.37 and errexit, INT sent to the launcher during wait enters the terminal branch. The trace goes from bare return to cleanup with status 130 before the stub sees Ctrl-C. This removes the live rootfs. Only changing line 70 to return 0 in a temporary copy passes three controls (2.263, 2.288, 2.300 s). Verify under the pinned Nix Bash before changing either trap path."
+    },
+    {
+      "id": "S2",
+      "category": "weak assertion",
+      "location": "tests/default.nix:892-904",
+      "title": "CLI parsing can pass on timeout",
+      "evidence": "usage_error discards every exit status. For valid combinations, an empty log after timeout 124 satisfies the absence of Usage:. Distinguish a parser success followed by a known runtime failure from a timeout or unexpected exit. The conflicting flags provide a meaningful negative control."
+    },
+    {
+      "id": "S3",
+      "category": "duplicate work",
+      "location": "lib/build-sandbox.nix:177-179",
+      "title": "Config fallback repeats a failed tar lookup",
+      "evidence": "For Config equal to config.json the first two names are identical. If the archive stores ./config.json, both scans miss before the third succeeds. For ./config.json the first and third are identical. Preserve both distinct spellings."
+    },
+    {
+      "id": "S4",
+      "category": "duplicate logic",
+      "location": "lib/build-sandbox.nix:168-175,245-252",
+      "title": "Two builders decode the same manifest",
+      "evidence": "Both branches check existence, resolve manifest.json, apply validateManifestJq and read Config with a NUL delimiter. A common reader could preserve diagnostics. Keep selective extraction separate from full unpacking."
+    },
+    {
+      "id": "S5",
+      "category": "duplicate logic",
+      "location": "tests/default.nix:828-854",
+      "title": "Two signal burst drivers differ only in inputs",
+      "evidence": "Both start a launcher, await readiness, send up to 30 TERM signals, wait and check cleanup. Parameterize the command and expected status while retaining both zero and nonzero cases and the accepted 143. The first comment overlooks 143."
+    },
+    {
+      "id": "S6",
+      "category": "fixed delay",
+      "location": "tests/tty-interrupt.py:32,39",
+      "title": "Terminal observer uses two one-second windows",
+      "evidence": "The parent waits after direct INT and again after the first recorded Ctrl-C to catch delayed or duplicate delivery. A passing run includes 2 s of observation. Preserve both negative checks unless the stub can acknowledge processing deterministically. Child sleeps and bounded readiness polling are excluded."
+    }
+  ],
+  "none_identified": [
+    "unconditionally passing test",
+    "redundant wrapper",
+    "dead legacy path",
+    "comment merely restating code"
+  ]
+}

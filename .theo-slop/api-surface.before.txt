@@ -1,0 +1,40 @@
+Static source inventory at 68db1cc169e3d5f3877d335a4b8445b13ebfa7e4
+system = x86_64-linux | aarch64-linux
+
+overlays.default final prev
+  microsandbox = existing package or bundled msb (also bin/microsandbox)
+  microsandboxTools.buildSandbox.override { microsandbox = package; }
+legacyPackages.<system> = nixpkgs with overlays.default
+packages.<system> = microsandbox, example-rootfs, example-image, example-launch,
+  example-inspect, default (= example-launch)
+checks.<system> = sandbox-validation, sandbox-rootfs, sandbox-launch, msb-cli-contract,
+  microsandbox, example-rootfs, example-inspect, overlay-precedence, shellcheck, no-forbidden-chars
+devShells.<system>.default
+formatter.<system> = nixfmt
+
+microsandboxTools.buildSandbox { name, contents ? null, image ? null, config ? {} }
+  -> { image, rootfs, launch, inspect } (derivations)
+name matches [A-Za-z0-9][-+._A-Za-z0-9]{0,127}
+Exactly one of image (archive input) or contents (list of inputs).
+Input = derivation, Nix path or store path string with context.
+config accepts only the following keys. Null equals omission.
+  cmd       nonempty string list with nonempty executable
+            default image Entrypoint + Cmd, fallback /bin/sh
+  cpus      positive integer or decimal string, normalized to integer
+  net       none -> --no-net, public -> --net public, any -> --net all
+  memory    nonempty size string without leading -
+  user      nonempty string without leading -
+  workdir   absolute path
+  ports     list of nonempty strings without leading -
+  env       string values keyed by nonempty names without = or leading -
+  extraFlags list of nonempty strings except --
+<name>-launch [--help] [--] [COMMAND [ARG...]]
+  One leading -- consumed. Override replaces argv. Empty executable exits 2.
+  msb run --pull never, stdin passthrough, child status, temporary rootfs cleanup.
+  HUP INT QUIT TERM forwarded except terminal INT (see S1).
+<name>-inspect takes no arguments (usage error 2). JSON keys
+  name, source (image|contents), cmd, net, cpus, memory, ports, user, workdir,
+  envNames (sorted keys only), extraFlags
+Example packages per system
+  hello and python-http export image, rootfs, launch, inspect, default (= launch)
+  pre-built-image exports layered, flat, default (= layered)

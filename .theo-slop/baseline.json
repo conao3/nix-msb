@@ -1,0 +1,47 @@
+{
+  "base": "68db1cc169e3d5f3877d335a4b8445b13ebfa7e4",
+  "environment": "Codex Cloud x86_64 Linux, Bash 5.2.37, Python 3.12.14",
+  "native": {
+    "command": "nix flake check --option cores 2 --max-jobs 1",
+    "exit": 127,
+    "reason": "nix unavailable",
+    "runs": 0,
+    "wall_seconds": [],
+    "flakiness": "unassessed"
+  },
+  "tty": {
+    "command": "timeout 60 python3 tests/tty-interrupt.py ./fixture-launch /count-int",
+    "fixture": "Standalone stub and minimal rootfs per audit.md",
+    "runs": 10,
+    "wall_seconds": [
+      31.250931,
+      31.331147,
+      31.198728,
+      31.105945,
+      31.213868,
+      31.132042,
+      31.14832,
+      31.102177,
+      31.231097,
+      31.095631
+    ],
+    "median_seconds": 31.173524,
+    "exit_codes": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "passes": 0,
+    "failures": 10,
+    "diagnostic": "timed out waiting for ints",
+    "cleanup_checks_passed": 10,
+    "flakiness": "consistent failure"
+  }
+}

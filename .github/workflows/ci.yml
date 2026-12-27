@@ -21,6 +21,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@v32.1.1
+      - uses: nix-community/cache-nix-action@v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'examples/*/flake.nix', 'examples/*/flake.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
       - name: Check Nix formatting
         shell: bash
         run: git ls-files -z -- '*.nix' | xargs -0r nix fmt -- --check
